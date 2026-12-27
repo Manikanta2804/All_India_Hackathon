@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>BrewDash - Set Location</title>
+  <style>
+    *{margin:0;padding:0;box-sizing:border-box;font-family:'Segoe UI',sans-serif;}
+    body{background:linear-gradient(135deg,#1a1a2e,#16213e,#0f3460);min-height:100vh;display:flex;justify-content:center;align-items:center;padding:20px;}
+    .card{background:white;border-radius:20px;padding:30px;width:100%;max-width:480px;box-shadow:0 20px 60px rgba(0,0,0,0.3);}
+    .header{text-align:center;margin-bottom:25px;}
+    .header h1{font-size:1.6rem;color:#1a1a2e;margin-bottom:5px;}
+    .header p{color:#777;font-size:0.9rem;}
+    .loc-btn{width:100%;padding:15px;border:none;border-radius:12px;cursor:pointer;font-size:1rem;font-weight:bold;margin-bottom:12px;}
+    .btn-primary{background:linear-gradient(135deg,#e94560,#c62a47);color:white;}
+    .btn-secondary{background:#f0f0f0;color:#333;}
+    .skip-btn{display:block;margin:12px auto 0;background:none;border:none;color:#777;font-size:0.9rem;text-decoration:underline;cursor:pointer;}
+    .status{padding:12px;border-radius:10px;margin:10px 0;font-size:0.85rem;text-align:center;}
+    .success{background:#e8f8f0;color:#00a854;}
+    .error{background:#fff0f3;color:#e94560;}
+    .warning{background:#fff8e6;color:#f5a623;}
+    .map-box{width:100%;height:200px;border-radius:12px;overflow:hidden;margin:10px 0;display:none;border:1px solid #eee;}
+    .addr-input{width:100%;padding:12px 16px;border:1px solid #ddd;border-radius:10px;font-size:0.9rem;outline:none;margin-bottom:10px;resize:none;}
+    .addr-input:focus{border-color:#e94560;}
+    .saved-card{display:flex;align-items:center;gap:12px;padding:12px;border:2px solid #eee;border-radius:10px;cursor:pointer;margin-bottom:8px;}
+    .saved-card:hover,.saved-card.active{border-color:#e94560;background:#fff0f3;}
+    .saved-icon{font-size:1.5rem;}
+    .saved-label{font-weight:bold;font-size:0.88rem;color:#333;}
+    .saved-addr{font-size:0.75rem;color:#999;}
+    .divider{text-align:center;color:#aaa;margin:15px 0;font-size:0.85rem;}
+    .availability{padding:15px;border-radius:12px;margin:10px 0;text-align:center;}
+    .available{background:#e8f8f0;border:2px solid #00c864;}
+    .unavailable{background:#fff0f3;border:2px solid #e94560;}
+    .availability h3{font-size:1rem;margin-bottom:5px;}
+    .availability p{font-size:0.85rem;color:#777;}
+    .confirm-btn{width:100%;padding:15px;background:linear-gradient(135deg,#e94560,#c62a47);color:white;border:none;border-radius:12px;font-size:1rem;font-weight:bold;cursor:pointer;margin-top:15px;display:none;}
+  </style>
+</head>
+<body>
+<div class="card">
+  <div class="header">
+    <div style="font-size:2.5rem;margin-bottom:10px;">📍</div>
+    <h1>Set Delivery Location</h1>
+    <p>We'll check if BrewDash delivers to your area</p>
+  </div>
+
+  <button class="loc-btn btn-primary" onclick="getCurrentLocation()">📍 Use Current Location</button>
+  <button class="loc-btn btn-secondary" onclick="enableManual()">✏️ Enter Address Manually</button>
+
+  <div class="status" id="locStatus"></div>
+
+  <div class="map-box" id="mapBox">
+    <iframe id="mapFrame" width="100%" height="200" style="border:0;" loading="lazy"></iframe>
+  </div>
+
+  <textarea class="addr-input" id="addressInput" rows="2" placeholder="Enter your address, ending with the city" style="display:none;"></textarea>
+
+  <div id="availabilityBox"></div>
+
+  <div class="divider">Saved Addresses</div>
+  <div id="savedList"></div>
+
+  <button class="confirm-btn" id="confirmBtn" onclick="confirmLocation()">✅ Confirm & Continue to Shop →</button>
+  <button class="skip-btn" onclick="skipLocation()">Skip for now</button>
+</div>
+
+<script>
+  const token = localStorage.getItem('token');
+  if (!token) window.location.href = '/';
+
+  const user = JSON.parse(localStorage.getItem('user') || '{}');
+  let selectedAddress = '';
+  let selectedCity = '';
+  let redirectTimer;
+  let skipped = false;
+
+  const savedAddresses = [
+    { icon: '🏠', label: 'Home', address: user.address || '', city: user.city || '' },
+    { icon: '💼', label: 'Work', address: '', city: '' },
+  ];
+
+  function renderSaved() {
+    document.getElementById('savedList').innerHTML = savedAddresses.map((a, i) => a.address ? `
+      <div class="saved-card" onclick="selectSaved(${i}, this)">
+        <div class="saved-icon">${a.icon}</div>
+        <div>
+          <div class="saved-label">${a.label}</div>
+          <div class="saved-addr">${a.address}</div>
+        </div>
+      </div>
+    ` : '').join('');
+  }
+
+  function selectSaved(i, el) {
+    clearTimeout(redirectTimer);
+    document.querySelectorAll('.saved-card').forEach(c => c.classList.remove('active'));
+    el.classList.add('active');
+    selectedAddress = savedAddresses[i].address;
+    selectedCity = savedAddresses[i].city;
+    document.getElementById('addressInput').value = selectedAddress;
+    document.getElementById('addressInput').style.display = 'block';
+    checkAvailability(selectedCity);
+  }
+
+  function getCurrentLocation() {
+    const status = document.getElementById('locStatus');
+    status.className = 'status warning';
+    status.textContent = '⏳ Getting your location...';
+
+    if (!navigator.geolocation) {
+      status.className = 'status error';
+      status.textContent = '❌ Location not supported on this browser';
+      enableManual();
+      return;
+    }
+
+    navigator.geolocation.getCurrentPosition(async (pos) => {
+      if (skipped) return;
+      const lat = pos.coords.latitude;
+      const lng = pos.coords.longitude;
+      status.textContent = '⏳ Fetching address...';
+
+      // Save the coordinates first, so they are kept even if the address lookup fails
+      localStorage.setItem('userLocation', JSON.stringify({ lat, lng }));
+
+      try {
+        const res = await fetch(`https://nominatim.openstreetmap.org/reverse?lat=${lat}&lon=${lng}&format=json`);
+        const data = await res.json();
+        selectedAddress = data.display_name;
+        selectedCity = data.address.city || data.address.town || data.address.village || '';
+
+        document.getElementById('addressInput').value = selectedAddress;
+        document.getElementById('addressInput').style.display = 'block';
+
+        document.getElementById('mapFrame').src = `https://www.openstreetmap.org/export/embed.html?bbox=${lng-0.01},${lat-0.01},${lng+0.01},${lat+0.01}&layer=mapnik&marker=${lat},${lng}`;
+        document.getElementById('mapBox').style.display = 'block';
+
+        status.className = 'status success';
+        status.textContent = '✅ Location detected: ' + selectedCity;
+
+        localStorage.setItem('userLocation', JSON.stringify({ address: selectedAddress, city: selectedCity, lat, lng }));
+        checkAvailability(selectedCity);
+      } catch (e) {
+        status.className = 'status success';
+        status.textContent = '✅ Location detected';
+      }
+
+      // Go to the home page after any successful detection
+      redirectTimer = setTimeout(goToShop, 1000);
+    }, (err) => {
+      status.className = 'status error';
+      status.textContent = err.code === 1 ? '❌ Location permission denied. Please enter manually or skip.' : '❌ Could not get location. Try again or skip.';
+      enableManual();
+    }, { timeout: 10000 });
+  }
+
+  function enableManual() {
+    const input = document.getElementById('addressInput');
+    input.style.display = 'block';
+    input.focus();
+    input.oninput = function() {
+      clearTimeout(redirectTimer);
+      selectedAddress = this.value;
+      selectedCity = this.value.split(',').pop().trim();
+      checkAvailability(selectedCity);
+    };
+  }
+
+  function checkAvailability(city) {
+    const box = document.getElementById('availabilityBox');
+    const confirmBtn = document.getElementById('confirmBtn');
+
+    // Serviceable cities - you can update this list
+    const serviceableCities = ['chennai', 'bangalore', 'bengaluru', 'mumbai', 'delhi', 'hyderabad', 'warangal', 'hanamkonda', 'pune', 'kolkata', 'coimbatore', 'madurai', 'trichy', 'tiruchirappalli'];
+    const isAvailable = serviceableCities.some(c => city.toLowerCase().includes(c));
+
+    box.innerHTML = '';
+    confirmBtn.style.display = isAvailable ? 'block' : 'none';
+
+    if (city) {
+      box.innerHTML = `<div class="availability ${isAvailable ? 'available' : 'unavailable'}"><h3></h3><p></p></div>`;
+      box.querySelector('h3').textContent = isAvailable ? '✅ BrewDash Delivers Here!' : '😔 Not Available Yet';
+      box.querySelector('p').textContent = isAvailable
+        ? `Great news! We deliver to ${city}`
+        : `We don't deliver to ${city} yet. Coming soon!`;
+    }
+  }
+
+  function confirmLocation() {
+    const address = document.getElementById('addressInput').value.trim();
+    if (!address) { alert('Please enter your address!'); return; }
+    const saved = JSON.parse(localStorage.getItem('userLocation') || '{}');
+    const extra = saved.address === address ? saved : {};
+    localStorage.setItem('userLocation', JSON.stringify({ ...extra, address, city: selectedCity }));
+    goToShop();
+  }
+
+  function goToShop() {
+    window.location.replace('/shop');
+  }
+
+  function skipLocation() {
+    skipped = true;
+    clearTimeout(redirectTimer);
+    goToShop();
+  }
+
+  renderSaved();
+</script>
+</body>
+</html>
