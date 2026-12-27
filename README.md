@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 # BrewDash 🚀
 
 Food delivery platform with seller, delivery, admin panels. Real-time order tracking with Socket.io, Razorpay payments.
@@ -92,3 +93,6 @@ brew-dash/
 ## 📄 License
 ISC
 
+=======
+# Nvidia_Project__
+>>>>>>> 9a043940f3022289e431c7dced2486a65b7a8db8
